@@ -25,7 +25,7 @@ Training in a terminal gives you a wall of progress bars; TensorBoard gives you 
 - **LAN / public viewing.** Phone, tablet or teammates can watch; write operations are token-protected, so viewers are read-only.
 - **No frontend build step.** Vanilla JS with a vendored ECharts and no CDN. The backend needs only FastAPI, uvicorn and PyYAML.
 
-## 30-second preview (no training required)
+## 30-second preview
 
 ```bash
 git clone https://github.com/Lyumnire/train-live.git
@@ -59,7 +59,7 @@ The first start generates `dashboard/config.json` with a random write token. Ope
 
 On Windows you can double-click `dashboard/start_panel.bat` instead: it restarts the panel 5 s after a crash and logs to `dashboard/data/server.log`.
 
-### 3. Start training through the wrapper (the only thing you change)
+### 3. Start training through the wrapper
 
 ```bash
 python dashboard/run_monitored.py --name <run name> -- <your training command>
