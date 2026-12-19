@@ -7,7 +7,7 @@
   ],
   "logs_dir": "logs",
   "data_dir": "data",
-  "auto_eval": true,
+  "auto_eval": false,
   "evaluator": null,
   "positive_classes": [
     0

@@ -1,178 +1,188 @@
 # train-live
 
-**被动读取训练日志的本地训练监看面板** —— epoch 曲线、批次级实时流、GPU 状态、训练完成后自动评测、历史 run 存档对比。训练代码零改动。
+**A zero-intrusion local dashboard for watching model training runs** — epoch curves, a batch-level live stream, GPU status, an optional post-training evaluation, and an archive that compares every run. Your training code does not change at all.
 
-A local, zero-intrusion dashboard for watching model training runs: epoch curves, batch-level live stream, GPU status, automatic post-training evaluation and a searchable archive of every run. Your training code does not change at all.
+**English** | [简体中文](README.zh-CN.md)
 
-![总览（暗色）](docs/overview-dark.png)
+![Overview (dark theme)](docs/overview-dark.png)
 
-## 特性
+*The UI is currently Chinese-only; screenshots are shown as-is.*
 
-- **训练进程零感知**：面板不往训练里注入任何代码，不发回调、不改日志格式。训练该崩溃还是崩溃，该跑完还是跑完，面板挂了也不影响训练
-- **epoch 级 + 批次级**：每个 epoch 的 loss / mAP / lr 来自训练本来就在写的 `results.csv`；批次级实时 loss、it/s、epoch 内进度来自训练的 stdout
-- **GPU 状态**：利用率、显存、温度、功耗，1 Hz 采样，只靠 `nvidia-smi` 查询，不装任何 GPU 库
-- **训练完成后自动评测**：加载 `best.pt` 在验证集上推理，给出图像级 Precision / Recall / F1 与最优置信度阈值 θ\*，并画出阈值扫描曲线
-- **历史存档对比**：自动发现并导入所有历史 run，多 run 曲线叠加、F1 对比
-- **Agent 接线协议**：给编程助手（Claude Code、Codex CLI 等）的一份强制协议，让它每次训练都自动接到面板上（见 [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md)）
-- **局域网 / 公网可看**：手机、平板、队友都能看；写操作有令牌保护，观众只读
-- 零前端构建：原生 JS + 本地 ECharts，没有 CDN 依赖；后端只依赖 FastAPI + uvicorn + PyYAML
+## What it is for
 
-## 30 秒预览
+Training in a terminal gives you a wall of progress bars; TensorBoard gives you curves after the fact. train-live is a live view you can keep open on a second screen — or share with your team over the LAN — while the training process carries on exactly as before.
+
+**What is generic, and what is not.** *Monitoring* is task-agnostic: the panel never interprets your classes or metrics. It plots whatever ultralytics writes to `results.csv` (or whatever an MMEngine-style training log contains), tails the training's stdout for batch-level progress, and samples the GPU with `nvidia-smi`. *Evaluation* is the one task-specific piece, and it is optional — off by default. The built-in evaluator answers a single question, *does this image contain class X?*, with image-level precision / recall / F1 and a confidence-threshold sweep. If that is not your metric, plug in your own evaluator module or leave evaluation off. The remaining limits are listed under [Known limitations](#known-limitations).
+
+## Features
+
+- **Zero footprint in the training process.** No code is injected into training: no callbacks, no HTTP reporting, no log-format requirements. If the panel crashes, training does not notice.
+- **Epoch-level and batch-level.** Per-epoch loss / mAP / lr come from the `results.csv` ultralytics already writes; live batch loss, it/s and in-epoch progress come from the training's stdout.
+- **GPU status.** Utilization, memory, temperature and power at 1 Hz, from plain `nvidia-smi` queries — no GPU libraries to install.
+- **Optional automatic evaluation.** After training, load `best.pt`, run it on the validation set and report image-level Precision / Recall / F1 with the best confidence threshold θ\*, plus the full threshold-sweep curve.
+- **Archive and comparison.** Every run under `runs/` is discovered and imported automatically; overlay curves and compare F1 across runs.
+- **An Agent wiring protocol.** A short, mandatory protocol for coding assistants (Claude Code, Codex CLI, …) that gets every training they launch wired into the panel automatically — see [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md).
+- **LAN / public viewing.** Phone, tablet or teammates can watch; write operations are token-protected, so viewers are read-only.
+- **No frontend build step.** Vanilla JS with a vendored ECharts and no CDN. The backend needs only FastAPI, uvicorn and PyYAML.
+
+## 30-second preview (no training required)
 
 ```bash
 git clone https://github.com/Lyumnire/train-live.git
 cd train-live
 pip install -r requirements.txt
-python demo/make_demo.py                        # 伪造 3 个 run：已完成 / 训练中 / 已中断
+python demo/make_demo.py                        # fabricates 3 runs: finished / in progress / interrupted
 python server.py --config demo/config.demo.json
 ```
 
-打开 <http://127.0.0.1:8502>。演示数据完全合成，数据库和日志隔离在 `demo/` 下，随时可以整个目录删掉。
+Open <http://127.0.0.1:8502>. The demo data is entirely synthetic and lives under `demo/`, isolated from your own config and database — delete the folder whenever you like.
 
-## 快速开始
+## Quick start
 
-### 1. 安装到你的训练项目里
+### 1. Install into your training project
 
 ```bash
-cd <你的训练项目根目录>           # 训练命令在这里执行，runs/ 默认也落在这里
+cd <your training project>                     # where you run training and where runs/ lives
 git clone https://github.com/Lyumnire/train-live.git dashboard
 pip install -r dashboard/requirements.txt
 ```
 
-> 想用自动评测，环境里还要有 `ultralytics`（`pip install ultralytics`）。用 YOLO 训练的话你本来就有。
+> Automatic evaluation additionally needs `ultralytics` in the environment (`pip install ultralytics`). If you train with YOLO you already have it.
 
-### 2. 启动面板
+### 2. Start the panel
 
 ```bash
 python dashboard/server.py
 ```
 
-首次启动会自动生成 `dashboard/config.json`（含一个随机的写令牌）。浏览器打开 <http://127.0.0.1:8501>。
+The first start generates `dashboard/config.json` with a random write token. Open <http://127.0.0.1:8501>.
 
-Windows 下可以双击 `dashboard/start_panel.bat`：面板崩溃 5 秒后自动重启，日志写在 `dashboard/data/server.log`。
+On Windows you can double-click `dashboard/start_panel.bat` instead: it restarts the panel 5 s after a crash and logs to `dashboard/data/server.log`.
 
-### 3. 用包装器启动训练
+### 3. Start training through the wrapper (the only thing you change)
 
 ```bash
-python dashboard/run_monitored.py --name <实验名> -- <原训练命令>
+python dashboard/run_monitored.py --name <run name> -- <your training command>
 
-# 例如
+# e.g.
 python dashboard/run_monitored.py --name yolo11n_exp1 -- yolo train model=yolo11n.pt data=mydata.yaml epochs=50
 ```
 
-- `<实验名>` 必须与训练的 run 目录名一致（ultralytics 的 `name`）
-- 包装器只是把训练的 stdout 实时 tee 到 `dashboard/logs/<实验名>.log`、写个心跳文件、原样转发退出码——训练进程根本感觉不到它
-- 不是用 `run_monitored.py` 启动的训练也能看：面板会自动扫描 `runs/` 下的历史 run，只是少了批次级实时数据
+- `<run name>` must match the training run's directory name (ultralytics' `name`).
+- The wrapper only tees the training's stdout to `dashboard/logs/<run name>.log`, writes a heartbeat file and forwards the exit code — the training process cannot tell it is there.
+- Training started any other way still shows up: the panel scans `runs/` and imports historical runs. You just miss the batch-level live data.
 
-### 4. 让局域网里的人也能看
+### 4. Let others on the LAN watch
 
-把 `dashboard/config.json` 里的 `"host"` 改成 `"0.0.0.0"`，重启面板，同一网络下的手机 / 平板打开 `http://<本机IP>:8501`。
+Set `"host"` to `"0.0.0.0"` in `dashboard/config.json`, restart the panel, and open `http://<your IP>:8501` from a phone or tablet on the same network.
 
-> 如果你的训练项目本身是 git 仓库，建议把 `dashboard/` 加进 `.gitignore`，或者改用 `git submodule` 引入。
+> If your training project is itself a git repository, add `dashboard/` to its `.gitignore`, or import it as a `git submodule`.
 
-## 页面一览
+## Tour
 
-| 总览（亮色） · 已完成的 run 带评测结果 |
+| Overview, light theme — a finished run with its evaluation |
 |---|
-| ![总览（亮色）](docs/overview-light.png) |
+| ![Overview (light theme)](docs/overview-light.png) |
 
-| 指标 · 多 run 曲线叠加 | 存档 · 历史记录与对比 |
+| Metrics — overlaying runs | Archive — history and comparison |
 |---|---|
-| ![指标](docs/metrics.png) | ![存档](docs/archive.png) |
+| ![Metrics](docs/metrics.png) | ![Archive](docs/archive.png) |
 
-- **总览**：run 状态（epoch 进度、ETA、双层进度条）、10 项关键指标、GPU 四曲线、12 张训练曲线小图（点击放大）、自动评测卡与阈值扫描、事件流
-- **指标**：全指标树 + 大图 + EMA 平滑 + 对数轴 + 跨 run 叠加
-- **存档**：所有 run 的表格（状态 / 模型 / 数据集 / 轮数 / Best mAP / F1@θ\* / 时长），勾选即对比
-- **关于**：该 run 的训练配置（`args.yaml` 分组展示）与环境信息
+- **Overview**: run status (epoch progress, ETA, two-level progress bar), ten headline numbers, four GPU curves, twelve small training curves (click to enlarge), the evaluation card with its threshold sweep, and the event feed.
+- **Metrics**: the full metric tree with a large chart, EMA smoothing, log axis and cross-run overlay.
+- **Archive**: a table of every run (status / model / dataset / epochs / best mAP / F1@θ\* / duration). Tick runs to compare them.
+- **About**: the run's training configuration (`args.yaml`, grouped) and environment.
 
-## 工作原理
+## How it works
 
-面板对所有数据源都是**被动接收**：
+The panel is **passive** towards every data source:
 
-| 层级 | 数据 | 来源 |
+| Level | Data | Source |
 |---|---|---|
-| epoch 级 | loss / mAP / lr | tail `runs/<run>/results.csv` |
-| 批次级 | 实时 loss、it/s、epoch 内进度 | tail `dashboard/logs/<run>.log`（包装器 tee 出来的 stdout） |
-| 系统级 | GPU 利用率 / 显存 / 温度 / 功耗 | `nvidia-smi` 查询 |
-| 评测级 | 图像级 P / R / F1 + θ\* | 训练完成后 `best.pt` 推理验证集 + 评测器 |
+| epoch | loss / mAP / lr | tail of `runs/<run>/results.csv` |
+| batch | live loss, it/s, in-epoch progress | tail of `dashboard/logs/<run>.log` (stdout tee'd by the wrapper) |
+| system | GPU utilization / memory / temperature / power | `nvidia-smi` queries |
+| evaluation | image-level P / R / F1 + θ\* | after training: `best.pt` on the validation set + an evaluator module |
 
-对 `runs/` 目录只读（唯一例外是把评测产物 `benchmark.json`、`threshold_sweep.csv` 写回 run 目录）。
+The `runs/` directory is read-only to the panel. The sole exception: evaluation writes `benchmark.json` and `threshold_sweep.csv` back into the run directory.
 
-**支持的框架**
+**Supported frameworks**
 
-- **ultralytics（YOLO 系列）**：读 `args.yaml` 与 `results.csv`，新旧版本的 epoch 编号方式都兼容
-- **MMEngine 风格日志**（DEIM / RT-DETR 等已在用）：目录下有逐行 JSON 的 `log.txt` 即可识别，指标取自训练日志；这类 run 不做自动评测，由各自的训练脚本自行评测
+- **ultralytics (YOLO family).** Reads `args.yaml` and `results.csv`. Losses, mAP and precision / recall are plotted for detect, segment, pose and OBB. Both the old and the new epoch-numbering convention are handled. Classification runs are tracked (progress, lr, timing) but their loss / accuracy columns are not plotted yet — see limitations.
+- **MMEngine-style logs** (DEIM, RT-DETR, …). A directory containing a line-delimited JSON `log.txt` is recognised as a run, and its metrics are read from the log. Such runs are not evaluated; their own training scripts do that.
 
-## 自动评测
+## Automatic evaluation (optional, off by default)
 
-训练完成约 10 分钟后（留出收尾绘图的时间），面板自动执行：
+Enable it with `"auto_eval": true`. About ten minutes after a run finishes (leaving time for the final plots) the panel:
 
-1. 从 run 的 `args.yaml` 找到数据集配置，读取验证集图像列表
-2. 构建图像级真值：标签文件里出现 `positive_classes`（默认 `[0]`）中任一类的图像记为正样本
-3. 加载 `weights/best.pt` 逐图推理，取**目标类检测框的最大置信度**作为该图的图像得分
-4. 交给评测器：对 `[0.01, 0.95]` 内每个阈值 θ 统计 TP/FP/FN/TN → P/R/F1，θ\* = F1 最高的阈值
-5. 结果写入 `runs/<run>/benchmark.json` 与 `threshold_sweep.csv`，并显示在总览页、进入存档
+1. finds the dataset config from the run's `args.yaml` and reads the validation image list;
+2. builds image-level ground truth: an image is positive if its label file contains any class in `positive_classes` (default `[0]`);
+3. loads `weights/best.pt` and runs it on every image — the image's score is the **highest confidence among detections of the positive classes**;
+4. hands the scores to the evaluator: for every threshold θ in `[0.01, 0.95]` it counts TP / FP / FN / TN and derives P / R / F1; θ\* is the threshold with the highest F1;
+5. writes `runs/<run>/benchmark.json` and `threshold_sweep.csv`, shows the result on the overview and files it in the archive.
 
-**不会跟训练抢 GPU**：有训练在跑时，小验证集（≤ 600 张）直接走 CPU 立即评测，大验证集自动延后到训练间隙；评测分块推理，中途发现新训练启动立即让卡；显存不足或 GPU 出错自动降级 CPU 重试。
+**It never competes with training for the GPU.** While a training is running, a small validation set (≤ 600 images) is evaluated on CPU straight away and a large one is deferred to the next gap. Inference proceeds in chunks and yields as soon as a new training appears. Low VRAM or a GPU error falls back to CPU.
 
-**用自己的评分逻辑**：写一个模块，实现 `load_ground_truth` / `load_predictions` / `evaluate_dataset` 三个函数（签名与返回值见 [INTEGRATION.md §5](INTEGRATION.md)），然后把它的路径填进 `config.json` 的 `evaluator` 即可。[`evaluators/image_f1.py`](evaluators/image_f1.py) 就是内置实现，可以直接当参考。
+**Bring your own scoring.** Write a module that exposes `load_ground_truth`, `load_predictions` and `evaluate_dataset` (signatures and return values in [INTEGRATION.md §5](INTEGRATION.md)), then point `evaluator` in `config.json` at it. [`evaluators/image_f1.py`](evaluators/image_f1.py) is the built-in implementation and doubles as the reference.
 
-## 配置项
+## Configuration
 
-`config.json`（首次启动由 [`config.example.json`](config.example.json) 生成）：
+`config.json` is generated on first start from [`config.example.json`](config.example.json):
 
-| 键 | 默认 | 说明 |
+| Key | Default | Meaning |
 |---|---|---|
-| `host` | `127.0.0.1` | 改成 `0.0.0.0` 即局域网可访问 |
+| `host` | `127.0.0.1` | Set to `0.0.0.0` to make the panel reachable on the LAN |
 | `port` | `8501` | |
-| `project_root` | `..` | `run_roots` 中相对路径的解析基准（相对面板目录，或绝对路径）。默认即训练项目根目录 |
-| `run_roots` | `["runs"]` | 扫描哪些目录来发现 run（深度 ≤ 3） |
-| `auto_eval` | `true` | 训练完成后是否自动评测；关掉后仍可手动触发 |
-| `evaluator` | `null` | `null` = 内置评测器；或自定义评测器模块的路径 |
-| `positive_classes` | `[0]` | 哪些类别 id 让一张图算作正样本 |
-| `auto_eval_skip` | `[]` | 名称包含这些子串的 run 不自动评测（例如与目标分布不可比的中间阶段） |
-| `eval_thresh` | `0.01 ~ 0.95`，步长 `0.01` | θ 扫描范围 |
-| `eval_max_images` | `20000` | 评测最多使用的验证图像数，超出则均匀抽样 |
-| `eval_max_images_during_training` | `600` | 训练进行中时，不超过这个数的验证集直接用 CPU 评测；更大的延后 |
-| `eval_min_free_vram_mb` | `4000` | 用 GPU 评测所需的最小空闲显存，不足则走 CPU |
-| `eval_grace_min` | `10` | 训练完成后等待多少分钟再评测 |
-| `stale_after_min` | `30` | 日志停滞多少分钟判定为"中断 / 停滞" |
-| `write_token` | 首次启动随机生成 | 写操作（发公告 / 触发评测 / 删除存档）所需的令牌；留空 = 不设防 |
-| `repo_url` | 本仓库地址 | 关于页显示的开源地址 |
-| `logs_dir` / `data_dir` | `logs` / `data` | 包装器日志目录（保持 `logs`，包装器固定写到这里）/ SQLite 数据库目录 |
+| `project_root` | `..` | Base for relative paths in `run_roots` (relative to the panel directory, or absolute). The default is the training project's root |
+| `run_roots` | `["runs"]` | Directories scanned for runs (depth ≤ 3) |
+| `auto_eval` | `false` | Evaluate automatically after training. Manual triggering works either way |
+| `evaluator` | `null` | `null` = built-in evaluator; otherwise the path of your own evaluator module |
+| `positive_classes` | `[0]` | Class ids that make an image count as positive |
+| `auto_eval_skip` | `[]` | Runs whose name contains any of these substrings are not evaluated automatically (e.g. intermediate stages that are not comparable to the target distribution) |
+| `eval_thresh` | `0.01` to `0.95`, step `0.01` | Range of the θ sweep |
+| `eval_max_images` | `20000` | Maximum number of validation images; larger sets are sampled evenly |
+| `eval_max_images_during_training` | `600` | While training is running, validation sets no larger than this are evaluated on CPU immediately; larger ones are deferred |
+| `eval_min_free_vram_mb` | `4000` | Minimum free VRAM to evaluate on the GPU; otherwise CPU is used |
+| `eval_grace_min` | `10` | Minutes to wait after training finishes before evaluating |
+| `stale_after_min` | `30` | Minutes of log silence before a run counts as *interrupted / stalled* |
+| `write_token` | random, generated on first start | Token required for write operations (post a notice, trigger evaluation, delete from the archive). Empty = unprotected |
+| `repo_url` | this repository | The project URL shown on the About page |
+| `logs_dir` / `data_dir` | `logs` / `data` | Wrapper log directory (keep `logs` — the wrapper always writes there) / SQLite database directory |
 
-多个项目可以共用一份代码：`python dashboard/server.py --config <另一份配置的路径>`。
+One copy of the code can serve several projects: `python dashboard/server.py --config <path to another config>`.
 
-## 给 Agent 的接线协议
+## Wiring up an AI agent
 
-让编程助手替你跑训练时，把 [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md) 交给它（或放进项目的 `AGENTS.md` 里引用）。协议只有四步：
+When a coding assistant runs training for you, hand it [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md) (or reference it from your project's `AGENTS.md`). The protocol has four steps:
 
-1. 面板在运行吗？不在就 `python dashboard/server.py`
-2. 用包装器启动训练：`python dashboard/run_monitored.py --name <实验名> -- <原训练命令>`
-3. 训练前发一条公告到事件流
-4. 训练结束后什么都不用做；评测期间不要启动下一个训练
+1. Is the panel running? If not, `python dashboard/server.py`.
+2. Start training through the wrapper: `python dashboard/run_monitored.py --name <run name> -- <your training command>`.
+3. Post a notice to the event feed before training.
+4. Do nothing when training ends. Do not start the next training while an evaluation is running.
 
-数据通道、run 状态机、HTTP API、日志行文法的正式定义见 [INTEGRATION.md](INTEGRATION.md)。
+The data channels, run state machine, HTTP API and log grammar are specified in [INTEGRATION.md](INTEGRATION.md).
 
-## 公网直播与写保护
+## Public streaming and write protection
 
-面板本身只是个 HTTP 服务，任何内网穿透工具都能把它暴露到公网（以 ngrok 为例：`ngrok http 8501`）。暴露之前请知悉：
+The panel is a plain HTTP service, so any tunnel can put it on the internet (with ngrok, for instance: `ngrok http 8501`). Before you do:
 
-- **写操作受令牌保护**：发公告、触发评测、删除存档都必须携带 `X-Write-Token` 请求头，值为 `config.json` 的 `write_token`（首次启动自动生成）。令牌为空等于不设防——**要暴露到公网，请务必保持它非空**
-- 面板会显示 run 名称、数据集路径、完整训练配置等信息，公开前自行确认没有不想让人看到的内容
-- 经隧道转发的请求在面板看来来自本机，所以写保护只认令牌、不认来源地址
+- **Write operations are token-protected.** Posting notices, triggering evaluations and deleting archive entries all require an `X-Write-Token` header whose value is the `write_token` in `config.json`. An empty token means no protection — **keep it non-empty if the panel is reachable from the internet**.
+- The panel displays run names, dataset paths and the full training configuration. Check there is nothing in there you would rather not show.
+- Requests forwarded by a tunnel look local to the panel, so the protection relies on the token, never on the caller's address.
 
-## 已知限制
+## Known limitations
 
-- 批次级实时数据只对经 `run_monitored.py` 启动的 run 生效；历史 run 只有 epoch 级
-- GPU 曲线从面板启动的时刻开始记录；只读取第一块 GPU
-- 自动评测只针对 ultralytics 的 `weights/best.pt`，评测器默认按"图像级二分类"打分；其他任务形态请自定义评测器
-- 界面文案目前只有中文
+- Batch-level live data exists only for runs started through `run_monitored.py`, and only for ultralytics-style progress lines. Historical runs and other frameworks are epoch-level.
+- **The metric set is detection-oriented.** Classification runs are tracked, but their loss / accuracy curves are not shown. Other frameworks only appear at all if they write an MMEngine-style `log.txt`.
+- The built-in evaluator targets ultralytics detection weights and the image-level presence question. Other task shapes need a custom evaluator.
+- GPU curves start when the panel starts. Only the first GPU is read, and only from NVIDIA (`nvidia-smi`).
+- Tested on Windows with Python 3.10. Linux and macOS should work but have not been verified.
+- The UI is Chinese-only.
 
-## 致谢
+## Acknowledgements
 
-- 界面与交互设计受小米 [MiMo RL 训练直播页](https://mimo.xiaomi.com/rl) 启发，代码从零实现
-- 图表使用 [Apache ECharts](https://echarts.apache.org/) 5.5.1（Apache-2.0）；`web/echarts.min.js` 是其未经修改的发行文件
+- The interface and interaction design are inspired by Xiaomi's [MiMo RL training live page](https://mimo.xiaomi.com/rl). The code is written from scratch.
+- Charts are drawn with [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0); `web/echarts.min.js` is its unmodified distribution file.
 
 ## License
 

@@ -1,114 +1,116 @@
-# train-live 接入规范（Integration Contract）
+# train-live Integration Contract
 
-**版本 1.0**。本文件是面板与训练端（Agent / 其他开发者 / 任何训练脚本）之间的正式契约。规则只有一条核心原则和若干可查证的接口；版本号变更时向后兼容（旧接入方无需改动即可继续工作）。
+**Version 1.0.** This document is the formal contract between the panel and the training side — an agent, another developer, any training script. There is one guiding principle and a handful of verifiable interfaces. When the version number changes, older integrations keep working.
 
-下文路径按"面板放在训练项目的 `dashboard/` 子目录"来写；放在别处时，把 `dashboard/` 换成实际目录即可。
+Paths below assume the panel lives in a `dashboard/` subdirectory of the training project. If it lives elsewhere, substitute the actual directory.
+
+**English** | [简体中文](INTEGRATION.zh-CN.md)
 
 ---
 
-## 0. 核心原则（先读这个）
+## 0. The guiding principle (read this first)
 
-> **训练进程零感知。** 训练端唯一的义务是：**用面板的包装器启动训练**。不需要注入回调、不需要上报 HTTP、不需要适配任何日志格式。面板对 stdout 只做"尽力而为"的解析——解析失败会静默降级为 epoch 级显示，**永不影响训练本身**。
+> **The training process is unaware of the panel.** The training side's only obligation is to **start training through the panel's wrapper**. No callbacks to inject, no HTTP to report, no log format to adapt to. The panel parses stdout on a best-effort basis — if parsing fails it silently degrades to epoch-level display and **never affects training itself**.
 
 ```
-python dashboard/run_monitored.py --name <实验名> -- <原训练命令及其参数>
+python dashboard/run_monitored.py --name <run name> -- <your training command and its arguments>
 ```
 
-- `<实验名>` 必须与本次训练的 ultralytics run 目录名一致（ultralytics 按 `{project}/{name}` 落盘，默认 project=项目根/runs）
-- 在训练项目根目录下执行（训练命令里的相对路径按当前目录解析）
-- 包装器职责：tee stdout/stderr 到 `dashboard/logs/<实验名>.log`、维护心跳文件、原样转发退出码。它是**唯一的接入边界**——包装器之内的一切（框架版本、日志风格、tqdm 皮肤）面板自己消化
+- `<run name>` must match the ultralytics run directory of this training (ultralytics writes to `{project}/{name}`, with `project` defaulting to `<project root>/runs`).
+- Run it from the training project's root (relative paths inside the training command resolve against the current directory).
+- The wrapper tees stdout/stderr to `dashboard/logs/<run name>.log`, maintains a heartbeat file and forwards the exit code. It is **the only integration boundary** — everything inside the wrapper (framework version, log style, tqdm skin) is the panel's problem.
 
-## 1. 数据通道契约（面板主动接收，训练端只管写自己本来就在写的东西）
+## 1. Data channel contract (the panel receives; the training side only writes what it writes anyway)
 
-| # | 通道 | 产生者 | 格式 | 面板用途 | 缺失时 |
+| # | Channel | Produced by | Format | Used by the panel for | When missing |
 |---|---|---|---|---|---|
-| 1 | `runs/<run>/args.yaml` | ultralytics（训练开始即写） | ultralytics 标准 | run 发现、配置展示 | run 不会被识别 |
-| 2 | `runs/<run>/results.csv` | ultralytics（每 epoch 追加） | ultralytics 标准（表头 `epoch,time,...`） | **epoch 级指标（权威数据源）** | 无 epoch 级数据 |
-| 3 | `dashboard/logs/<run>.log` | 包装器 tee 的 stdout | **自由格式**（见 §4 行文法） | 批次级实时 loss / it-s / epoch 内进度 | 降级为估算进度，epoch 级不受影响 |
-| 4 | `dashboard/logs/<run>.live.json` | 包装器（每 5s） | `{"alive": bool, "t": epoch秒, "pid": int}` | 存活判断 | 用 csv 新鲜度推断 |
+| 1 | `runs/<run>/args.yaml` | ultralytics (written at start) | ultralytics standard | run discovery, config display | the run is not recognised |
+| 2 | `runs/<run>/results.csv` | ultralytics (appended every epoch) | ultralytics standard (header `epoch,time,...`) | **epoch-level metrics (source of truth)** | no epoch-level data |
+| 3 | `dashboard/logs/<run>.log` | stdout tee'd by the wrapper | **free format** (grammar in §4) | live batch loss / it-s / in-epoch progress | falls back to estimated progress; epoch-level unaffected |
+| 4 | `dashboard/logs/<run>.live.json` | wrapper (every 5 s) | `{"alive": bool, "t": epoch seconds, "pid": int}` | liveness | inferred from csv freshness |
 
-`results.csv` 的 epoch 列在旧版 ultralytics 里从 0 起编号、新版从 1 起编号，面板按首行自动归一为"已完成轮数"，两者行为一致。
+Older ultralytics versions number the `epoch` column from 0, newer ones from 1. The panel normalises it to *epochs completed* from the first data row, so both behave identically.
 
-## 2. run 生命周期契约
+## 2. Run life-cycle contract
 
-- **发现**：面板扫描 `config.run_roots`（默认 `runs/`，相对 `project_root` 解析）下深度 ≤3 的 `args.yaml`，目录名即 run 名；发现/完成/评测结果都会写入事件流
-- **非 ultralytics 框架**：目录下有 MMEngine 风格的 `log.txt`（每行一个 JSON、含 `epoch` 字段）且没有 `args.yaml` 时，也会被识别为 run，指标曲线取自其训练日志（在 DEIM / RT-DETR 系列上验证过）。这类 run 不做自动评测，由各自的训练脚本自行评测
-- **状态机**：`pending（无csv）→ running（有新鲜活动）→ completed（epochs_done ≥ epochs）→ offline（未完成且 csv 停滞超 stale_after_min=30min）`
-- **自动评测**：completed 后约 10 分钟（`eval_grace_min`，留出收尾绘图）自动执行图像级 P/R/F1 评测，产物写回 `runs/<run>/benchmark.json` 与 `threshold_sweep.csv`
-  - `config.auto_eval=false`：整体关闭
-  - `config.auto_eval_skip`：名称包含这些子串的 run 跳过（例如与目标分布不可比的中间阶段）
-  - 手动触发（总览页"重试"或 `POST /api/eval`）不受以上两项限制
-  - run 目录下没有 `weights/best.pt` 时记为 `skipped`；若已有 `benchmark.json`（例如面板重装后），直接收编
-- **评测让卡**：训练运行时，小验证集（≤ `eval_max_images_during_training` 张）走 CPU 立即评测，大验证集自动延后到训练间隙；评测分块推理（200 张/块），块间发现训练启动立即让卡。评测失败 GPU 自动降级 CPU 重试一次
+- **Discovery.** The panel scans `config.run_roots` (default `runs/`, resolved relative to `project_root`) up to depth 3 for `args.yaml`; the directory name is the run name. Discovery, completion and evaluation results are posted to the event feed.
+- **Other frameworks.** A directory that has an MMEngine-style `log.txt` (one JSON object per line containing `epoch`) and no `args.yaml` is recognised as a run too; its metric curves come from that log (verified with DEIM / RT-DETR style output). Such runs are not evaluated — their own training scripts do that.
+- **State machine.** `pending (no csv) → running (fresh activity) → completed (epochs_done ≥ epochs) → offline (unfinished and csv silent for longer than stale_after_min = 30 min)`
+- **Automatic evaluation** (optional; off unless `config.auto_eval` is `true`). About ten minutes after completion (`eval_grace_min`, leaving time for the final plots) the panel runs the image-level P/R/F1 evaluation and writes `runs/<run>/benchmark.json` and `threshold_sweep.csv`.
+  - `config.auto_eval=false`: evaluation is off entirely.
+  - `config.auto_eval_skip`: runs whose name contains any of these substrings are skipped (e.g. intermediate stages that are not comparable to the target distribution).
+  - A manual trigger (the *retry* link on the overview page, or `POST /api/eval`) is subject to neither of the above.
+  - A run without `weights/best.pt` is recorded as `skipped`. If `benchmark.json` already exists (after a panel reinstall, say), it is adopted as is.
+- **Yielding the GPU.** While a training is running, a small validation set (≤ `eval_max_images_during_training` images) is evaluated on CPU straight away and a large one is deferred to the next gap. Inference proceeds in chunks of 200 images and yields as soon as a training appears. A GPU failure falls back to CPU once.
 
-## 3. HTTP API 契约（面板端口 8501）
+## 3. HTTP API contract (panel port 8501)
 
-只读端点（公开直播时保持可读）：
+Read-only endpoints (stay readable while streaming publicly):
 
-| 端点 | 说明 |
+| Endpoint | Description |
 |---|---|
-| `GET /api/config` | 面板摘要（端口、是否开启自动评测、仓库地址） |
-| `GET /api/runs` | 全部 run 及汇总（状态/进度/最佳指标/评测摘要） |
-| `GET /api/status?run=` | 单 run 实时状态（进度、ETA、最新epoch、GPU、评测状态） |
-| `GET /api/series?run=&tags=a,b,c` | epoch 级时序（tag 见下表） |
-| `GET /api/batch?run=&seconds=` | 批次级点（来自 stdout 解析） |
-| `GET /api/gpu?seconds=` | GPU 采样（利用率/显存/温度/功耗，10s 聚合） |
-| `GET /api/benchmark?run=` | 评测结果 + 阈值扫描曲线数据 |
-| `GET /api/notices` / `GET /api/meta?run=` | 事件流 / 训练配置与环境 |
+| `GET /api/config` | Panel summary (port, whether automatic evaluation is on, repository URL) |
+| `GET /api/runs` | Every run with its summary (status / progress / best metrics / evaluation summary) |
+| `GET /api/status?run=` | Live status of one run (progress, ETA, latest epoch, GPU, evaluation state) |
+| `GET /api/series?run=&tags=a,b,c` | Epoch-level time series (tags below) |
+| `GET /api/batch?run=&seconds=` | Batch-level points (parsed from stdout) |
+| `GET /api/gpu?seconds=` | GPU samples (utilization / memory / temperature / power, aggregated to 10 s) |
+| `GET /api/benchmark?run=` | Evaluation result + threshold-sweep curve data |
+| `GET /api/notices` / `GET /api/meta?run=` | Event feed / training config and environment |
 
-写端点（需 `X-Write-Token` 头，值为 `config.json` 的 `write_token`；令牌为空时不校验）：
+Write endpoints (require an `X-Write-Token` header equal to `write_token` in `config.json`; no check when the token is empty):
 
-| 端点 | 体 | 用途 |
+| Endpoint | Body | Purpose |
 |---|---|---|
-| `POST /api/notices` | `{"run": "<实验名或null>", "level": "info\|good\|bad", "text": "..."}` | **训练前后发公告**（Agent 接线协议第 3 步） |
-| `POST /api/eval` | `{"run": "..."}` | 手动触发评测（被 skip / 关闭的 run 也走这里） |
-| `DELETE /api/run?run=` | — | 从存档移除并永久忽略（不动磁盘文件） |
+| `POST /api/notices` | `{"run": "<run name or null>", "level": "info\|good\|bad", "text": "..."}` | **Post a notice before/after training** (step 3 of the agent protocol) |
+| `POST /api/eval` | `{"run": "..."}` | Trigger evaluation manually (also for skipped / disabled runs) |
+| `DELETE /api/run?run=` | — | Remove from the archive and ignore for good (files on disk are untouched) |
 
-指标 tag 命名（/api/series）：`train/{box,cls,dfl}_loss`、`val/{box,cls,dfl}_loss`、`metrics/{precision,recall,mAP50,mAP50-95}(B)`、`lr/pg0`、`epoch/time_s`、`gpu/{util,mem_used,temp,power}`。
+Metric tag names (`/api/series`): `train/{box,cls,dfl}_loss`, `val/{box,cls,dfl}_loss`, `metrics/{precision,recall,mAP50,mAP50-95}(B)`, `lr/pg0`, `epoch/time_s`, `gpu/{util,mem_used,temp,power}`.
 
-## 4. 批次级日志行文法（尽力解析 · 只扩展不破坏）
+## 4. Batch-level log grammar (best effort · extend, never break)
 
-面板在 `<run>.log` 中识别形如下面的**训练进度行**（先匹配行头，再宽松提取速率）：
+In `<run>.log` the panel recognises **training progress lines** of the shape below (match the line head, then extract the rate loosely):
 
 ```
-行头（必需，空白分隔）:
+line head (required, whitespace separated):
   {epoch}/{epochs} [{mem}G] {box_loss} {cls_loss} {dfl_loss} {instances} {imgsz}: {pct}%
-尾部形态 A（ultralytics 默认 tqdm）:
+tail form A (ultralytics default tqdm):
   ... {it}/{n} [{elapsed}<{remaining}, {rate}it/s]
-尾部形态 B（部分环境的 tqdm 变体）:
+tail form B (a tqdm variant in some environments):
   ... {it}/{n} {rate}it/s {elapsed}<{remaining}
 ```
 
-- 已知形态 A、B 均支持；**未来出现形态 C 时，面板负责扩展解析，训练端无需任何改动**
-- 解析失败的行被忽略；整个批次级通道失败时面板显示"epoch 级 + 估算进度"，核心功能（曲线/存档/评测）完全不受影响
-- 心跳文件 schema：`{"alive": true, "t": <unix秒>, "pid": <int>}`，训练退出时写 `{"alive": false, ..., "exit": <code>}`
+- Forms A and B are supported. **When a form C shows up, the panel extends its parser; the training side never changes.**
+- Lines that fail to parse are ignored. If the whole batch-level channel fails, the panel shows *epoch level + estimated progress*; curves, archive and evaluation are unaffected.
+- Heartbeat file schema: `{"alive": true, "t": <unix seconds>, "pid": <int>}`; on exit the wrapper writes `{"alive": false, ..., "exit": <code>}`.
 
-## 5. 评测器接口契约（可替换）
+## 5. Evaluator interface contract (replaceable)
 
-自动评测分两步：面板负责**推理**（加载 `weights/best.pt`，在验证集上逐图取"目标类检测框的最大置信度"作为图像得分），评测器负责**打分**。打分逻辑可以替换：
+Automatic evaluation has two steps. The panel does the **inference**: it loads `weights/best.pt` and, for every validation image, takes the highest confidence among detections of the positive classes as that image's score. The evaluator does the **scoring**, and the scoring can be replaced:
 
-| 项 | 约定 |
+| Item | Contract |
 |---|---|
-| 正样本定义 | 验证集图像对应的标签文件中出现 `config.positive_classes` 中的任一类 |
-| 面板写出的中间件 | `gt.json`：`{图像文件名: 0\|1}`；`predictions.json`：`{图像文件名: 得分}`（位于 `data/eval/<run>/`） |
-| 评测器需实现 | `load_ground_truth(path) -> dict`、`load_predictions(path) -> dict`、`evaluate_dataset(gt, pred, thresh_min, thresh_max, thresh_step) -> (best, records)` |
-| 返回值 | `records`：逐阈值记录列表，每条含 `threshold/precision/recall/f1/tp/fp/fn/tn`（原样写入 `threshold_sweep.csv`）；`best`：最优阈值那一条的**独立对象**（面板会往里附加字段），面板从中读取同名指标写入 `benchmark.json` |
-| 指定方式 | `config.evaluator` 为 `null` = 内置 `evaluators/image_f1.py`；填模块路径（绝对路径，或相对 `project_root`）= 自定义评测器 |
+| Positive image | the image's label file contains any class listed in `config.positive_classes` |
+| Intermediates written by the panel | `gt.json`: `{image name: 0\|1}`; `predictions.json`: `{image name: score}` (under `data/eval/<run>/`) |
+| The evaluator must implement | `load_ground_truth(path) -> dict`, `load_predictions(path) -> dict`, `evaluate_dataset(gt, pred, thresh_min, thresh_max, thresh_step) -> (best, records)` |
+| Return value | `records`: one entry per threshold with `threshold/precision/recall/f1/tp/fp/fn/tn` (written verbatim to `threshold_sweep.csv`); `best`: that same data for the best threshold as a **separate object** (the panel adds fields to it), from which the panel writes `benchmark.json` |
+| Selecting it | `config.evaluator` = `null` → built-in `evaluators/image_f1.py`; a module path (absolute, or relative to `project_root`) → your own evaluator |
 
-内置评测器的判定规则：得分 ≥ θ 判为正；θ* = F1 最高的阈值（并列时取最小的 θ）。可直接把 `evaluators/image_f1.py` 当作自定义评测器的参考实现。
+Built-in rule: score ≥ θ counts as positive; θ\* is the threshold with the highest F1 (the smallest θ on ties). `evaluators/image_f1.py` doubles as the reference implementation for custom evaluators.
 
-## 6. 红线（面板对训练端的承诺）
+## 6. Red lines (the panel's promises to the training side)
 
-1. 面板对 `runs/` **只读**（唯一例外：评测产物 `benchmark.json`、`threshold_sweep.csv` 写入 run 目录）
-2. 无任何代码进入训练进程：无回调注入、无 import、无信号
-3. 面板崩溃 / 未启动 / 被删，训练都不受影响；面板有自愈启动器（`start_panel.bat`，崩溃 5s 重启）
-4. 有训练 running 时大验证集评测一律延后，小验证集只用 CPU；评测永不与训练抢 GPU
+1. The panel treats `runs/` as **read-only** (sole exception: the evaluation outputs `benchmark.json` and `threshold_sweep.csv` written into the run directory).
+2. Nothing enters the training process: no injected callbacks, no imports, no signals.
+3. Training is unaffected whether the panel crashes, is not running, or is deleted. A self-healing launcher exists (`start_panel.bat`, restarts 5 s after a crash).
+4. Evaluations of large validation sets are always deferred while a training is running; small ones use CPU only. Evaluation never competes with training for the GPU.
 
-## 7. Agent 检查单（每次训练前）
+## 7. Agent checklist (before every training)
 
-1. 面板在运行？`curl http://127.0.0.1:8501/api/config`（否则 `python dashboard/server.py`）
-2. 用包装器启动：`python dashboard/run_monitored.py --name <实验名> -- <原训练命令>`
-3. 训练前发公告：`POST /api/notices`
-4. 训练完成后什么都不用做（自动评测 + 自动入档）；评测期间不要启动下一个训练
+1. Is the panel running? `curl http://127.0.0.1:8501/api/config` (otherwise `python dashboard/server.py`)
+2. Start through the wrapper: `python dashboard/run_monitored.py --name <run name> -- <your training command>`
+3. Post a notice before training: `POST /api/notices`
+4. Do nothing when training ends (evaluation, if enabled, plus archiving are automatic). Do not start the next training while an evaluation is running.
 
-给 Agent 的完整操作步骤见 [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md)。
+The step-by-step procedure for agents is in [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md).
