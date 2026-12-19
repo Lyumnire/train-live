@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>train-live</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="train-live：被动读取训练日志的本地训练监看面板，训练代码零改动">
+<link rel="stylesheet" href="/static/style.css?v=12">
+<script src="/static/echarts.min.js?v=12"></script>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <div class="brand"><span class="live-dot"></span>train<span class="dim">-</span>live</div>
+    <nav class="tabs" id="tabs">
+      <a data-view="overview" class="active">总览</a>
+      <a data-view="metrics">指标</a>
+      <a data-view="archive">存档</a>
+      <a data-view="about">关于</a>
+    </nav>
+    <div class="nav-right">
+      <div class="nav-status mono" id="nav-status"></div>
+      <button class="icon-btn" id="theme-toggle" title="切换主题">◐</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" id="main">
+  <section class="view" id="view-overview"></section>
+  <section class="view hidden" id="view-metrics"></section>
+  <section class="view hidden" id="view-archive"></section>
+  <section class="view hidden" id="view-about"></section>
+</main>
+
+<footer class="wrap foot">
+  <span id="foot-note">@Lyumni Open is what we value.</span>
+</footer>
+
+<div class="modal hidden" id="modal">
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-card" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div><div class="modal-title mono" id="modal-title"></div><div class="modal-desc dim" id="modal-desc"></div></div>
+      <button class="icon-btn" data-close aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-chart" id="modal-chart"></div>
+  </div>
+</div>
+
+<div class="status-pill hidden" id="status-pill">连接中…</div>
+
+<script src="/static/app.js?v=12"></script>
+</body>
+</html>

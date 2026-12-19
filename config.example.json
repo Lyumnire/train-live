@@ -1,0 +1,30 @@
+{
+  "host": "127.0.0.1",
+  "port": 8501,
+  "project_root": "..",
+  "run_roots": [
+    "runs"
+  ],
+  "logs_dir": "logs",
+  "data_dir": "data",
+  "auto_eval": true,
+  "evaluator": null,
+  "positive_classes": [
+    0
+  ],
+  "auto_eval_skip": [],
+  "eval_thresh": {
+    "min": 0.01,
+    "max": 0.95,
+    "step": 0.01
+  },
+  "eval_max_images": 20000,
+  "eval_max_images_during_training": 600,
+  "eval_min_free_vram_mb": 4000,
+  "eval_grace_min": 10,
+  "stale_after_min": 30,
+  "gpu_interval_s": 1.0,
+  "gpu_db_resolution_s": 10,
+  "write_token": "",
+  "repo_url": "https://github.com/Lyumnire/train-live"
+}
