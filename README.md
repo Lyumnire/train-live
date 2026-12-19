@@ -17,7 +17,7 @@ A local, zero-intrusion dashboard for watching model training runs: epoch curves
 - **局域网 / 公网可看**：手机、平板、队友都能看；写操作有令牌保护，观众只读
 - 零前端构建：原生 JS + 本地 ECharts，没有 CDN 依赖；后端只依赖 FastAPI + uvicorn + PyYAML
 
-## 30 秒预览（不需要训练）
+## 30 秒预览
 
 ```bash
 git clone https://github.com/Lyumnire/train-live.git
@@ -51,7 +51,7 @@ python dashboard/server.py
 
 Windows 下可以双击 `dashboard/start_panel.bat`：面板崩溃 5 秒后自动重启，日志写在 `dashboard/data/server.log`。
 
-### 3. 用包装器启动训练（唯一要做的事）
+### 3. 用包装器启动训练
 
 ```bash
 python dashboard/run_monitored.py --name <实验名> -- <原训练命令>
