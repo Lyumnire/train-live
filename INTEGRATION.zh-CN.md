@@ -113,4 +113,4 @@ python dashboard/run_monitored.py --name <实验名> -- <原训练命令及其�
 3. 训练前发公告：`POST /api/notices`
 4. 训练完成后什么都不用做（评测若已开启则自动执行，并自动入档）；评测期间不要启动下一个训练
 
-给 Agent 的完整操作步骤见 [AGENT_INSTRUCTIONS.zh-CN.md](AGENT_INSTRUCTIONS.zh-CN.md)。
+给 Agent 的完整操作步骤见 [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md)（英文）。

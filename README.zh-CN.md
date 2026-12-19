@@ -19,7 +19,7 @@
 - **GPU 状态**：利用率、显存、温度、功耗，1 Hz 采样，只靠 `nvidia-smi` 查询，不需要装任何 GPU 库。
 - **可选的自动评测**：训练完成后加载 `best.pt` 在验证集上推理，给出图像级 Precision / Recall / F1 与最优置信度阈值 θ\*，并画出阈值扫描曲线。
 - **历史存档对比**：`runs/` 下的所有 run 自动发现并导入；多 run 曲线叠加、F1 对比。
-- **Agent 接线协议**：给编程助手（Claude Code、Codex CLI 等）的一份强制协议，让它每次训练都自动接到面板上（见 [AGENT_INSTRUCTIONS.zh-CN.md](AGENT_INSTRUCTIONS.zh-CN.md)）。
+- **Agent 接线协议**：给编程助手（Claude Code、Codex CLI 等）的一份强制协议，让它每次训练都自动接到面板上（见 [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md)（英文））。
 - **局域网 / 公网可看**：手机、平板、队友都能看；写操作有令牌保护，观众只读。
 - **零前端构建**：原生 JS + 本地 ECharts，没有 CDN 依赖；后端只依赖 FastAPI + uvicorn + PyYAML。
 
@@ -151,7 +151,7 @@ python dashboard/run_monitored.py --name yolo11n_exp1 -- yolo train model=yolo11
 
 ## 给 Agent 的接线协议
 
-让编程助手替你跑训练时，把 [AGENT_INSTRUCTIONS.zh-CN.md](AGENT_INSTRUCTIONS.zh-CN.md) 交给它（或放进项目的 `AGENTS.md` 里引用）。协议只有四步：
+让编程助手替你跑训练时，把 [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md)（英文） 交给它（或放进项目的 `AGENTS.md` 里引用）。协议只有四步：
 
 1. 面板在运行吗？不在就 `python dashboard/server.py`。
 2. 用包装器启动训练：`python dashboard/run_monitored.py --name <实验名> -- <原训练命令>`。

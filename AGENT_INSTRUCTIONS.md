@@ -4,8 +4,6 @@
 >
 > Paths below assume the panel lives in a `dashboard/` subdirectory of the training project. If it lives elsewhere, substitute the actual directory.
 
-**English** | [简体中文](AGENT_INSTRUCTIONS.zh-CN.md)
-
 ## 1. Start the panel (idempotent; skip if already running)
 
 ```bash
